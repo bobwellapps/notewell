@@ -14,6 +14,7 @@ ICONS=~/.local/share/icons/hicolor/512x512/apps
 mkdir -p "$APP" "$ICONS" ~/.local/bin ~/.local/share/applications
 
 install -m 755 notewell.py "$APP/notewell.py"
+install -m 644 welldesktop.py "$APP/welldesktop.py"
 install -m 644 notewell.png "$APP/notewell.png"
 install -m 644 notewell.png "$ICONS/notewell.png"
 ln -sf "$APP/notewell.py" ~/.local/bin/notewell
