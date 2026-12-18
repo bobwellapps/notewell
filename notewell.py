@@ -27,8 +27,10 @@ try:
 except ImportError:
     sys.exit("PyQt6 is missing: sudo apt install python3-pyqt6")
 
+import welldesktop
+
 APP_NAME = "Notewell"
-VERSION = "1.2"
+VERSION = "1.3"
 FILE_FILTER = "Text Documents (*.txt);;All Files (*)"
 
 
@@ -67,10 +69,12 @@ def shell_path(path):
     return f'"{path}"'
 
 
-def copy_command(path):
+def copy_command(path, yours):
     """The name of a readable copy in the home folder, and the command that makes it."""
     stem, ext = os.path.splitext(os.path.basename(path))
     copy = f"{stem}-copy{ext}"
+    if yours:
+        return copy, f'cp {shell_path(path)} ~/"{copy}"'
     return copy, f'sudo cp {shell_path(path)} ~/"{copy}" && sudo chown $USER ~/"{copy}"'
 
 
@@ -86,15 +90,49 @@ APPIMAGE_TIP = ("The AppImage version of Notewell doesn't have these restriction
                 "you can use that instead. You can download it from:\n"
                 f"{RELEASES_URL}\n\n")
 SNAP_OPEN_LIMITS = ("Notewell is installed as a snap, and snaps aren't allowed to open "
-                    "hidden files (in folders whose names start with a dot), system files "
-                    "or files on other drives.\n\n" + APPIMAGE_TIP)
+                    "hidden files (in folders whose names start with a dot) or system "
+                    "files.\n\n" + APPIMAGE_TIP)
 SNAP_SAVE_LIMITS = ("Notewell is installed as a snap, and snaps aren't allowed to save "
-                    "files in hidden folders (names starting with a dot), system folders "
-                    "or on other drives.\n\n" + APPIMAGE_TIP)
+                    "files in hidden folders (names starting with a dot) or system "
+                    "folders.\n\n" + APPIMAGE_TIP)
+
+# Folders the snap can reach once the user switches on a permission
+SNAP_PERMISSIONS = [
+    ("/var/log", "log-observe", "read system logs", False),
+    ("/media", "removable-media", "use other drives", True),
+    ("/mnt", "removable-media", "use other drives", True),
+    ("/run/media", "removable-media", "use other drives", True),
+]
+
+
+def can_list(folder):
+    # Without the permission the snap isn't even allowed to look inside the folder
+    try:
+        os.listdir(folder)
+        return True
+    except OSError:
+        return False
+
+
+def snap_permission_help(path, saving):
+    """How to switch on the snap permission this path needs, if it's off."""
+    if not os.environ.get("SNAP_NAME"):
+        return None
+    for folder, plug, what, allows_saving in SNAP_PERMISSIONS:
+        if (path.startswith(folder + "/") and (allows_saving or not saving)
+                and not can_list(folder)):
+            return (f"Notewell is installed as a snap, and it needs your permission to {what}."
+                    "\n\nTo allow it, run this in a terminal (or on Ubuntu, switch it on "
+                    "for Notewell in Settings \u2192 Apps), then try again:\n\n"
+                    f"sudo snap connect notewell:{plug}")
+    return None
 
 
 def permission_help(path, saving):
     """Explain a "Permission denied" error and what the user can do about it."""
+    snap_help = snap_permission_help(path, saving)
+    if snap_help:
+        return snap_help
     owner = owner_of(path)
     someone_else = owner is not None and owner != getpass.getuser()
     # In a snap, a file owned by another user (such as root) would be refused by
@@ -113,7 +151,11 @@ def permission_help(path, saving):
         return (f"{why}\n\nUse File \u2192 Save As to save it somewhere you can "
                 "write to, such as your home folder.")
 
-    copy, command = copy_command(path)
+    # In a snap your own files are only blocked by the snap, so a plain copy works.
+    # The snap may not even be allowed to check who owns a file in a hidden folder.
+    in_home = path.startswith(real_home().rstrip("/") + "/")
+    yours = in_snap and (owner == getpass.getuser() or (owner is None and in_home))
+    copy, command = copy_command(path, yours)
     steps = (f"make a copy by running this in a terminal, then open {copy} from "
              f"your home folder:\n\n{command}")
     if in_snap:
@@ -609,7 +651,9 @@ class Notewell(QMainWindow):
 
 
 def main():
+    welldesktop.prepare()
     app = QApplication(sys.argv)
+    welldesktop.apply(app)
     app.setApplicationName(APP_NAME)
     # Inside a snap the desktop file is installed as <snap>_<app>.desktop
     snap = os.environ.get("SNAP_NAME")
